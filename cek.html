@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistem Inventaris Aset OJK DIY - Pro</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel for JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- Excel Processor -->
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+  
+  <!-- Barcode Scanner -->
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+
+  <!-- Recharts Dependencies (Required for UMD) -->
+  <script src="https://unpkg.com/prop-types/prop-types.min.js"></script>
+  <!-- Recharts (Charting Library) -->
+  <script src="https://unpkg.com/recharts@2.10.3/umd/Recharts.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+    
+    /* Font Bookman for Print */
+    @font-face {
+      font-family: 'Bookman Old Style';
+      src: local('Bookman Old Style'), local('Bookman'), local('URW Bookman L'), serif;
+    }
+
+    body { font-family: 'Inter', sans-serif; background-color: #f8fafc; color: #1e293b; }
+    .font-bookman { font-family: 'Bookman Old Style', serif; }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* Animations */
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+    
+    @keyframes pulse-green {
+      0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7); }
+      70% { box-shadow: 0 0 0 10px rgba(74, 222, 128, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+    }
+    .verified-pulse { animation: pulse-green 1s ease-out; }
+
+    /* Verified Row Animation */
+    @keyframes flashGreenRow {
+      0% { background-color: #dcfce7; }
+      50% { background-color: #86efac; }
+      100% { background-color: #dcfce7; }
+    }
+    .animate-verified-row { animation: flashGreenRow 1.5s ease-out; }
+
+    /* --- PRINT SETTINGS --- */
+    @media print {
+      @page { size: A4 portrait; margin: 10mm 15mm 10mm 15mm; }
+      body { background-color: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .no-print { display: none !important; }
+      .print-only { display: block !important; }
+      
+      .print-area { width: 100%; font-family: 'Bookman Old Style', serif; color: black; font-size: 10pt; }
+      
+      /* KOP Styling */
+      .kop-container {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        border-bottom: 3px double black;
+        padding-bottom: 12px;
+        margin-bottom: 20px;
+        text-align: center;
+      }
+      .kop-logo { position: absolute; left: 0; width: 80px; height: auto; }
+      .kop-text { width: 100%; padding: 0 90px; } /* Padding to prevent overlap with logo */
+      
+      /* Tables */
+      table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+      table th, table td { border: 1px solid black; padding: 4px 6px; vertical-align: top; }
+      table th { background-color: #f1f5f9 !important; font-weight: bold; text-align: center; }
+      
+      .page-break { page-break-before: always; }
+      .no-break { page-break-inside: avoid; }
+    }
+    .print-only { display: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useEffect, useRef } = React;
+    
+    // Safely access Recharts to prevent crash if it fails to load
+    const RechartsLib = window.Recharts || {};
+    const { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } = RechartsLib;
+    
+    // Helper to check if charts are available
+    const hasCharts = !!window.Recharts;
+
+    const LOGO_URL = "https://ik.imagekit.io/logojkdiy/ojk-indonesia-seeklogo.png?updatedAt=1754402028771";
+    const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
+    const COLORS_CONDITION = ['#22c55e', '#ef4444']; // Green for Good, Red for Bad
+
+    // --- ICONS ---
+    const Icons = {
+      Upload: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>,
+      Grid: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>,
+      Chart: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>,
+      Scan: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="8" height="8" x="8" y="8" rx="1"/></svg>,
+      Check: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-green-600"><path d="M20 6 9 17l-5-5"/></svg>,
+      X: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>,
+      ArrowLeft: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>,
+      Printer: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>,
+      Edit: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>,
+      Building: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M8 10h.01"/><path d="M16 10h.01"/><path d="M8 14h.01"/><path d="M16 14h.01"/></svg>,
+      Box: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" x2="12" y1="22.08" y2="12"/></svg>,
+    };
+
+    // --- COMPONENT: Splash Screen ---
+    const SplashScreen = ({ onComplete }) => {
+      const [progress, setProgress] = useState(0);
+      const [visible, setVisible] = useState(true);
+
+      useEffect(() => {
+        const interval = setInterval(() => {
+          setProgress(old => {
+            if (old >= 100) {
+              clearInterval(interval);
+              setTimeout(() => {
+                 setVisible(false);
+                 setTimeout(onComplete, 500); 
+              }, 500);
+              return 100;
+            }
+            return old + 2;
+          });
+        }, 30);
+        return () => clearInterval(interval);
+      }, [onComplete]);
+
+      if (!visible) return null;
+
+      return (
+        <div className={`fixed inset-0 z-[9999] bg-white flex flex-col items-center justify-center transition-opacity duration-500 ${progress === 100 ? 'opacity-0' : 'opacity-100'}`}>
+           <div className="mb-8 animate-fade-in relative">
+              <img src={LOGO_URL} alt="Logo" className="w-32 h-auto" />
+              <div className="absolute -inset-4 bg-red-50 rounded-full blur-xl -z-10 opacity-50"></div>
+           </div>
+           <h1 className="text-3xl font-bold text-gray-900 tracking-tight mb-1">Sistem Inventaris Mandiri</h1>
+           <p className="text-gray-500 text-sm tracking-widest uppercase mb-10">Otoritas Jasa Keuangan DIY</p>
+           
+           <div className="w-64 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+              <div className="h-full bg-red-600 transition-all duration-100 ease-out" style={{width: `${progress}%`}}></div>
+           </div>
+           <p className="mt-2 text-xs text-gray-400 font-mono">{progress}% Memuat Modul...</p>
+        </div>
+      );
+    };
+
+    // --- COMPONENT: Analysis Dashboard (Charts & Reports) ---
+    const AnalysisDashboard = ({ assets }) => {
+       // --- CALCULATE STATS ---
+       const stats = useMemo(() => {
+          let total = assets.length;
+          let verified = assets.filter(a => a.isVerified).length;
+          let good = 0;
+          let bad = 0;
+          let byFloor = {};
+          let byCategory = {};
+          let byRoom = {};
+
+          assets.forEach(a => {
+             // 1. Condition
+             const ket = (a.keterangan || "").toLowerCase();
+             const isBad = ket.includes('rusak') || ket.includes('bph') || ket.includes('hilang') || ket.includes('perbaikan');
+             if(isBad) bad++; else good++;
+
+             // 2. Floor
+             const fl = a.lantai || "N/A";
+             byFloor[fl] = (byFloor[fl] || 0) + 1;
+
+             // 3. Category (simplified)
+             const cat = a.namaBarang ? a.namaBarang.split(' ')[0] : "Lainnya";
+             byCategory[cat] = (byCategory[cat] || 0) + 1;
+             
+             // 4. Room Breakdown
+             const roomKey = `${a.kodeRuangan} - ${a.namaRuangan}`;
+             if(!byRoom[roomKey]) {
+                byRoom[roomKey] = { name: a.namaRuangan, code: a.kodeRuangan, total: 0, verified: 0, bad: 0 };
+             }
+             byRoom[roomKey].total++;
+             if(a.isVerified) byRoom[roomKey].verified++;
+             if(isBad) byRoom[roomKey].bad++;
+          });
+
+          // Sort Data for Charts
+          const floorData = Object.keys(byFloor).sort().map(k => ({ name: `Lantai ${k}`, value: byFloor[k] }));
+          const categoryData = Object.entries(byCategory)
+             .sort((a,b) => b[1] - a[1])
+             .slice(0, 7) // Top 7
+             .map(([name, value]) => ({ name, value }));
+          
+          const conditionData = [
+             { name: 'Baik', value: good },
+             { name: 'Rusak/BPH', value: bad }
+          ];
+
+          const roomData = Object.values(byRoom).sort((a,b) => b.total - a.total);
+
+          return { total, verified, good, bad, floorData, categoryData, conditionData, roomData };
+       }, [assets]);
+
+       const verifiedPercent = Math.round((stats.verified / stats.total) * 100) || 0;
+
+       return (
+          <div className="space-y-8 animate-fade-in">
+             
+             {/* 1. Executive Summary Cards */}
+             <div className="grid grid-cols-1 md:grid-cols-4 gap-6 no-print">
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
+                   <div className="flex items-center gap-4">
+                      <div className="p-3 bg-blue-50 text-blue-600 rounded-lg"><Icons.Box /></div>
+                      <div>
+                         <p className="text-sm text-gray-500 font-medium">Total Aset</p>
+                         <h3 className="text-2xl font-bold text-gray-900">{stats.total.toLocaleString()}</h3>
+                      </div>
+                   </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
+                   <div className="flex items-center gap-4">
+                      <div className={`p-3 rounded-lg ${verifiedPercent === 100 ? 'bg-green-50 text-green-600' : 'bg-yellow-50 text-yellow-600'}`}>
+                         <Icons.Check />
+                      </div>
+                      <div>
+                         <p className="text-sm text-gray-500 font-medium">Progress Audit</p>
+                         <h3 className="text-2xl font-bold text-gray-900">{verifiedPercent}% <span className="text-xs text-gray-400 font-normal">({stats.verified} Item)</span></h3>
+                      </div>
+                   </div>
+                   <div className="w-full bg-gray-100 h-1.5 mt-3 rounded-full overflow-hidden">
+                      <div className="h-full bg-yellow-500" style={{width: `${verifiedPercent}%`}}></div>
+                   </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
+                   <div className="flex items-center gap-4">
+                      <div className="p-3 bg-red-50 text-red-600 rounded-lg"><Icons.Building /></div>
+                      <div>
+                         <p className="text-sm text-gray-500 font-medium">Kondisi Perhatian</p>
+                         <h3 className="text-2xl font-bold text-gray-900">{stats.bad} <span className="text-sm text-gray-400 font-normal">Item</span></h3>
+                      </div>
+                   </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow flex items-center justify-center cursor-pointer hover:bg-gray-50" onClick={() => window.print()}>
+                   <div className="text-center">
+                      <div className="mx-auto mb-2 text-gray-400"><Icons.Printer /></div>
+                      <span className="text-sm font-bold text-gray-600">Cetak Laporan</span>
+                   </div>
+                </div>
+             </div>
+
+             {/* 2. Charts Section */}
+             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 no-print">
+                {/* Chart 1: Distribution by Floor */}
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                   <h3 className="text-lg font-bold text-gray-800 mb-6">Sebaran Aset Per Lantai</h3>
+                   <div className="h-64">
+                    {hasCharts ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                         <BarChart data={stats.floorData}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                            <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
+                            <YAxis fontSize={12} tickLine={false} axisLine={false} />
+                            <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                            <Bar dataKey="value" fill="#3b82f6" radius={[4, 4, 0, 0]} barSize={40} />
+                         </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-full text-gray-400">Loading Chart Library...</div>
+                    )}
+                   </div>
+                </div>
+
+                {/* Chart 2: Asset Condition */}
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                   <h3 className="text-lg font-bold text-gray-800 mb-6">Kondisi Aset (Baik vs Rusak)</h3>
+                   <div className="h-64 flex items-center justify-center">
+                    {hasCharts ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                         <PieChart>
+                            <Pie data={stats.conditionData} innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">
+                               {stats.conditionData.map((entry, index) => (
+                                  <Cell key={`cell-${index}`} fill={COLORS_CONDITION[index % COLORS_CONDITION.length]} />
+                               ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend verticalAlign="bottom" height={36}/>
+                         </PieChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-full text-gray-400">Loading Chart Library...</div>
+                    )}
+                   </div>
+                </div>
+             </div>
+
+             {/* 3. Detailed Breakdown (Visible in Print) */}
+             <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden print-area">
+                <div className="p-6 border-b border-gray-200 bg-gray-50">
+                   <h3 className="text-lg font-bold text-gray-900">Rincian Audit Per Ruangan</h3>
+                </div>
+                <div className="overflow-x-auto">
+                   <table className="min-w-full divide-y divide-gray-200">
+                      <thead className="bg-gray-50">
+                         <tr>
+                            <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Ruangan</th>
+                            <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Kode</th>
+                            <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Total</th>
+                            <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Verifikasi</th>
+                            <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider text-center text-red-600">Rusak</th>
+                         </tr>
+                      </thead>
+                      <tbody className="bg-white divide-y divide-gray-200">
+                         {stats.roomData.map((room, idx) => (
+                            <tr key={idx} className="hover:bg-gray-50">
+                               <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{room.name}</td>
+                               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center font-mono">{room.code}</td>
+                               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 text-center font-bold">{room.total}</td>
+                               <td className="px-6 py-4 whitespace-nowrap text-sm text-center">
+                                  <span className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${room.verified === room.total ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
+                                     {room.verified} ({Math.round((room.verified/room.total)*100)}%)
+                                  </span>
+                               </td>
+                               <td className="px-6 py-4 whitespace-nowrap text-sm text-center font-bold text-red-600">{room.bad > 0 ? room.bad : '-'}</td>
+                            </tr>
+                         ))}
+                      </tbody>
+                   </table>
+                </div>
+             </div>
+
+             {/* PRINT ONLY HEADER FOR ANALYSIS */}
+             <div className="hidden print:block print-area mb-8">
+                <div className="text-center mb-8">
+                   <img src={LOGO_URL} alt="OJK Logo" className="h-16 mx-auto mb-2" />
+                   <h1 className="text-xl font-bold uppercase">Laporan Analisis Aset & Inventaris</h1>
+                   <p className="text-sm">OJK Daerah Istimewa Yogyakarta</p>
+                   <p className="text-xs text-gray-500 mt-2">Dicetak pada: {new Date().toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                </div>
+                <div className="grid grid-cols-3 gap-4 mb-8 text-center border p-4">
+                   <div>
+                      <div className="text-xs uppercase text-gray-500">Total Aset</div>
+                      <div className="text-2xl font-bold">{stats.total}</div>
+                   </div>
+                   <div>
+                      <div className="text-xs uppercase text-gray-500">Kondisi Baik</div>
+                      <div className="text-2xl font-bold text-green-600">{stats.good}</div>
+                   </div>
+                   <div>
+                      <div className="text-xs uppercase text-gray-500">Perlu Perhatian</div>
+                      <div className="text-2xl font-bold text-red-600">{stats.bad}</div>
+                   </div>
+                </div>
+             </div>
+          </div>
+       );
+    };
+
+    // --- COMPONENT: Scanner Modal ---
+    const ScannerModal = ({ isOpen, onClose, onScanSuccess }) => {
+      const scannerRef = useRef(null);
+      useEffect(() => {
+        let html5QrcodeScanner;
+        if (isOpen) {
+          setTimeout(() => {
+             html5QrcodeScanner = new Html5QrcodeScanner(
+              "reader", { fps: 10, qrbox: { width: 250, height: 250 } }, false
+            );
+            html5QrcodeScanner.render((decodedText) => onScanSuccess(decodedText), (error) => {});
+            scannerRef.current = html5QrcodeScanner;
+          }, 100);
+        }
+        return () => { if (scannerRef.current) scannerRef.current.clear().catch(console.error); };
+      }, [isOpen, onScanSuccess]);
+      if (!isOpen) return null;
+      return (
+        <div className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl w-full max-w-md overflow-hidden relative">
+            <div className="flex justify-between items-center p-4 border-b">
+              <h3 className="font-bold text-lg">Scan Barcode</h3>
+              <button onClick={onClose}><Icons.X /></button>
+            </div>
+            <div className="p-4 bg-black"><div id="reader" className="w-full bg-white"></div></div>
+            <div className="p-4 text-center text-sm text-gray-500">Arahkan kamera ke Barcode aset.</div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- COMPONENT: Edit Modal ---
+    const EditModal = ({ isOpen, item, onClose, onSave }) => {
+      const [formData, setFormData] = useState({ ...item });
+      useEffect(() => { if(item) setFormData({...item}); }, [item]);
+      const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+      if (!isOpen || !item) return null;
+      return (
+        <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl w-full max-w-lg shadow-2xl animate-fade-in">
+             <div className="flex justify-between items-center p-5 border-b">
+                <h3 className="font-bold text-lg">Edit Data Aset</h3>
+                <button onClick={onClose}><Icons.X /></button>
+             </div>
+             <div className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                   <div>
+                      <label className="block text-xs font-bold text-gray-500 uppercase mb-1">No. Inventaris</label>
+                      <input type="text" name="inventoryNumber" value={formData.inventoryNumber} className="w-full p-2 border rounded bg-gray-50 text-gray-500" readOnly />
+                   </div>
+                   <div>
+                      <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Tahun</label>
+                      <input type="text" name="tahunPerolehan" value={formData.tahunPerolehan} onChange={handleChange} className="w-full p-2 border rounded" />
+                   </div>
+                </div>
+                <div>
+                   <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nama Barang</label>
+                   <input type="text" name="namaBarang" value={formData.namaBarang} onChange={handleChange} className="w-full p-2 border rounded" />
+                </div>
+                <div>
+                   <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Merk / Tipe</label>
+                   <input type="text" name="merkTipe" value={formData.merkTipe} onChange={handleChange} className="w-full p-2 border rounded" />
+                </div>
+                <div>
+                   <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Keterangan / Kondisi</label>
+                   <textarea name="keterangan" value={formData.keterangan} onChange={handleChange} className="w-full p-2 border rounded" rows="3"></textarea>
+                </div>
+             </div>
+             <div className="p-5 border-t bg-gray-50 flex justify-end gap-2 rounded-b-xl">
+                <button onClick={onClose} className="px-4 py-2 text-gray-600 font-medium hover:bg-gray-200 rounded">Batal</button>
+                <button onClick={() => onSave(formData)} className="px-4 py-2 bg-blue-600 text-white font-medium hover:bg-blue-700 rounded shadow">Simpan</button>
+             </div>
+          </div>
+        </div>
+      );
+    }
+
+    // --- COMPONENT: Print Template DBR (Fixed Layout) ---
+    const PrintDBR = ({ room, assets }) => {
+      return (
+        <div className="print-area font-bookman">
+          <div className="kop-container">
+            <img src={LOGO_URL} alt="Logo OJK" className="kop-logo" />
+            <div className="kop-text">
+               <h1 className="font-bold text-lg uppercase leading-tight">OTORITAS JASA KEUANGAN</h1>
+               <h2 className="font-bold text-md uppercase leading-tight">DAFTAR BARANG RUANGAN (DBR)</h2>
+               <p className="text-xs mt-1">Gedung Kantor OJK D.I. Yogyakarta</p>
+            </div>
+          </div>
+          <table className="w-full text-[10pt] mb-3 font-medium border-0">
+             <tbody>
+                <tr>
+                   <td width="15%" className="border-0">Unit Kerja</td>
+                   <td width="1%" className="border-0">:</td>
+                   <td width="44%" className="border-0">KANTOR OJK PROVINSI DIY</td>
+                   <td width="15%" className="border-0">Kode Ruangan</td>
+                   <td width="1%" className="border-0">:</td>
+                   <td width="24%" className="border-0">{room.kode}</td>
+                </tr>
+                <tr>
+                   <td className="border-0">Satuan Kerja</td>
+                   <td className="border-0">:</td>
+                   <td className="border-0">7123020000</td>
+                   <td className="border-0">Nama Ruangan</td>
+                   <td className="border-0">:</td>
+                   <td className="border-0 uppercase">{room.nama}</td>
+                </tr>
+                 <tr>
+                   <td className="border-0">Tahun</td>
+                   <td className="border-0">:</td>
+                   <td className="border-0">{new Date().getFullYear()}</td>
+                   <td className="border-0">Lantai</td>
+                   <td className="border-0">:</td>
+                   <td className="border-0">{room.lantai}</td>
+                </tr>
+             </tbody>
+          </table>
+          <table className="drb-table mb-4">
+             <thead>
+                <tr>
+                   <th style={{width: '5%'}}>No</th>
+                   <th style={{width: '20%'}}>Kode Registrasi</th>
+                   <th style={{width: '30%'}}>Nama Barang</th>
+                   <th style={{width: '20%'}}>Merk/Tipe</th>
+                   <th style={{width: '10%'}}>Tahun</th>
+                   <th style={{width: '5%'}}>Jml</th>
+                   <th style={{width: '10%'}}>Ket</th>
+                </tr>
+             </thead>
+             <tbody>
+                {assets.map((item, idx) => (
+                   <tr key={idx}>
+                      <td className="text-center">{idx + 1}</td>
+                      <td className="text-center">{item.inventoryNumber}</td>
+                      <td>{item.namaBarang}</td>
+                      <td>{item.merkTipe}</td>
+                      <td className="text-center">{item.tahunPerolehan}</td>
+                      <td className="text-center">{item.qty}</td>
+                      <td>{item.keterangan || "-"}</td>
+                   </tr>
+                ))}
+             </tbody>
+          </table>
+          <div className="signature-area font-bookman mt-8 page-break-inside-avoid">
+            <div className="border border-black text-[9pt] p-2 text-center font-bold mb-6">
+               Tidak dibenarkan memindahkan barang-barang yang ada pada daftar ini tanpa sepengetahuan<br/>
+               Pimpinan Satuan Kerja dan Penanggungjawab Rekapitulasi Barang
+            </div>
+            <div className="flex justify-between items-start text-[10pt]">
+               <div className="w-[45%]">
+                  <div className="mb-14 leading-tight min-h-[3rem] flex items-end">
+                     <span>Analis Divisi Pengawasan Perilaku PUJK, Edukasi, Pelindungan Konsumen, Keuangan Daerah dan Layanan Manajemen Strategis</span>
+                  </div>
+                  <div className="font-bold underline">Gilang Erlangga Rangkuti</div>
+                  <div className="font-bold">NIP. 01169</div>
+               </div>
+               <div className="w-[45%] text-left pl-10">
+                  <div className="mb-2">Yogyakarta, 17 Desember 2025</div>
+                  <div className="mb-14 leading-tight min-h-[3rem]">
+                     Administrator Junior Divisi Pengawasan Perilaku PUJK, Edukasi, Pelindungan Konsumen, Keuangan Daerah dan Layanan Manajemen Strategis
+                  </div>
+                  <div className="font-bold underline">Agnes Deagita Ofani</div>
+                  <div className="font-bold">NIP. 02242</div>
+               </div>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- MAIN APP ---
+    const App = () => {
+      const [showSplash, setShowSplash] = useState(true);
+      const [assets, setAssets] = useState([]);
+      const [activeTab, setActiveTab] = useState('upload'); // upload, rooms, roomDetail, analysis
+      const [selectedRoom, setSelectedRoom] = useState(null);
+      const [isProcessing, setIsProcessing] = useState(false);
+      
+      const [isScannerOpen, setIsScannerOpen] = useState(false);
+      const [editItem, setEditItem] = useState(null);
+      const [notification, setNotification] = useState(null);
+
+      // --- HELPERS ---
+      const showToast = (type, message) => {
+        setNotification({ type, message });
+        setTimeout(() => setNotification(null), 3000);
+      };
+
+      const playBeep = () => {
+         const ctx = new (window.AudioContext || window.webkitAudioContext)();
+         const osc = ctx.createOscillator();
+         const gain = ctx.createGain();
+         osc.connect(gain);
+         gain.connect(ctx.destination);
+         osc.type = 'sine';
+         osc.frequency.value = 800;
+         gain.gain.value = 0.1;
+         osc.start();
+         setTimeout(() => osc.stop(), 150);
+      };
+
+      // --- LOGIC ---
+      const handleFileUpload = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        setIsProcessing(true);
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+          try {
+            const wb = XLSX.read(evt.target.result, { type: 'binary' });
+            const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+            const formatted = data.slice(1).map((row, idx) => {
+               if(!row[3]) return null;
+               return {
+                 id: idx,
+                 inventoryNumber: String(row[3] || "").trim(),
+                 namaBarang: row[4] ? String(row[4]).trim() : "Tanpa Nama",
+                 merkTipe: row[5] ? String(row[5]) : "-",
+                 tahunPerolehan: row[8] || "-",
+                 lantai: row[16] ? String(row[16]) : "-",
+                 kodeRuangan: row[17] ? String(row[17]).trim() : "---",
+                 namaRuangan: row[18] ? String(row[18]).trim() : "Tanpa Ruangan",
+                 qty: row[19] || 1,
+                 keterangan: row[20] ? String(row[20]) : "",
+                 isVerified: false,
+               };
+            }).filter(i => i !== null);
+            setAssets(formatted);
+            setActiveTab('rooms'); 
+            setIsProcessing(false);
+          } catch (err) { alert("Gagal membaca file."); setIsProcessing(false); }
+        };
+        reader.readAsBinaryString(file);
+      };
+
+      const handleScan = (code) => {
+        if(!code) return;
+        const cleanCode = code.trim();
+        const idx = assets.findIndex(a => a.inventoryNumber.toLowerCase() === cleanCode.toLowerCase());
+        
+        if (idx !== -1) {
+           playBeep();
+           const newAssets = [...assets];
+           newAssets[idx].isVerified = true;
+           setAssets(newAssets);
+           showToast('success', `Aset ${cleanCode} Terverifikasi!`);
+           
+           if(selectedRoom) {
+               const updatedItems = newAssets.filter(a => a.kodeRuangan === selectedRoom.kode && a.namaRuangan === selectedRoom.nama);
+               setSelectedRoom(prev => ({ ...prev, items: updatedItems }));
+               setTimeout(() => {
+                 const el = document.getElementById(`row-${newAssets[idx].id}`);
+                 if(el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+               }, 100);
+           }
+        } else {
+           showToast('error', `Aset ${cleanCode} Tidak Ditemukan!`);
+        }
+      };
+
+      const handleSaveEdit = (updated) => {
+         const newAssets = assets.map(a => a.id === updated.id ? updated : a);
+         setAssets(newAssets);
+         if(selectedRoom) {
+            const updatedItems = newAssets.filter(a => a.kodeRuangan === selectedRoom.kode && a.namaRuangan === selectedRoom.nama);
+            setSelectedRoom(prev => ({ ...prev, items: updatedItems }));
+         }
+         setEditItem(null);
+         showToast('success', 'Data diperbarui');
+      };
+
+      const uniqueRooms = useMemo(() => {
+        const map = new Map();
+        assets.forEach(a => {
+           const key = `${a.kodeRuangan}-${a.namaRuangan}`;
+           if (!map.has(key)) map.set(key, { id: key, kode: a.kodeRuangan, nama: a.namaRuangan, lantai: a.lantai, count: 0, verified: 0, items: [] });
+           const r = map.get(key);
+           r.count++;
+           if(a.isVerified) r.verified++;
+           r.items.push(a);
+        });
+        return Array.from(map.values()).sort((a,b) => a.nama.localeCompare(b.nama));
+      }, [assets]);
+
+      if (showSplash) return <SplashScreen onComplete={() => setShowSplash(false)} />;
+
+      return (
+        <div className="min-h-screen pb-20 bg-slate-50">
+          {notification && (
+             <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-[200] px-6 py-3 rounded-full shadow-2xl text-white font-bold flex items-center gap-3 animate-fade-in ${notification.type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+                {notification.type === 'success' ? <Icons.Check /> : <Icons.X />}
+                {notification.message}
+             </div>
+          )}
+
+          {/* NAVBAR */}
+          <nav className="bg-white border-b border-gray-200 sticky top-0 z-40 no-print">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="flex justify-between h-16 items-center">
+                <div className="flex items-center gap-3">
+                  <img src={LOGO_URL} alt="OJK" className="h-9 w-auto" />
+                  <div className="hidden sm:block">
+                    <h1 className="font-bold text-gray-900 text-sm leading-tight">Sistem Inventaris Mandiri</h1>
+                    <p className="text-[10px] text-gray-500 tracking-wider">OJK DIY</p>
+                  </div>
+                </div>
+                {assets.length > 0 && (
+                  <div className="flex items-center gap-2">
+                     <input type="text" autoFocus className="opacity-0 w-1 h-1 absolute" onKeyDown={(e) => { if(e.key==='Enter') { handleScan(e.target.value); e.target.value=''; }}} />
+                     
+                     <button onClick={() => setIsScannerOpen(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg flex items-center gap-2 shadow-sm active:scale-95 transition-all text-sm font-medium">
+                       <Icons.Scan /> <span className="hidden md:inline">Scan</span>
+                     </button>
+                     
+                     <div className="h-6 w-px bg-gray-200 mx-1"></div>
+
+                     <button onClick={() => { setActiveTab('rooms'); setSelectedRoom(null); }} className={`px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors ${activeTab === 'rooms' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:bg-slate-50'}`}>
+                       <Icons.Grid /> <span className="hidden md:inline">Ruangan</span>
+                     </button>
+                     <button onClick={() => { setActiveTab('analysis'); setSelectedRoom(null); }} className={`px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors ${activeTab === 'analysis' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:bg-slate-50'}`}>
+                       <Icons.Chart /> <span className="hidden md:inline">Analisis</span>
+                     </button>
+                     <button onClick={() => setAssets([])} className="p-2 text-slate-400 hover:text-red-600 ml-1" title="Reset"><Icons.Upload /></button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </nav>
+
+          <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 no-print">
+            {assets.length === 0 && (
+              <div className="flex flex-col items-center justify-center min-h-[70vh]">
+                <div className="bg-white p-10 rounded-2xl shadow-xl border border-gray-100 text-center max-w-md w-full animate-fade-in">
+                  <div className="bg-blue-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 text-blue-600"><Icons.Upload /></div>
+                  <h2 className="text-xl font-bold text-gray-900 mb-2">Mulai Inventarisasi</h2>
+                  <p className="text-gray-500 mb-8 text-sm">Unggah data aset (Excel) untuk memulai audit dan analisis.</p>
+                  <label className="block w-full cursor-pointer group">
+                    <span className="sr-only">Choose file</span>
+                    <input type="file" className="block w-full text-sm text-gray-500 file:mr-4 file:py-2.5 file:px-6 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700 transition-all cursor-pointer" onChange={handleFileUpload} accept=".xlsx, .xls" />
+                  </label>
+                  {isProcessing && <div className="mt-6 text-xs text-blue-600 font-semibold animate-pulse">Memproses Data...</div>}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'rooms' && assets.length > 0 && (
+               <div className="animate-fade-in">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                     {uniqueRooms.map((room) => (
+                        <div key={room.id} onClick={() => { setSelectedRoom(room); setActiveTab('roomDetail'); }} 
+                             className={`bg-white p-5 rounded-xl border cursor-pointer transition-all hover:shadow-lg group relative overflow-hidden ${room.verified === room.count ? 'border-emerald-400 ring-1 ring-emerald-400' : 'border-gray-200 hover:border-blue-300'}`}>
+                           <div className="flex justify-between items-start mb-3 relative z-10">
+                              <span className="bg-slate-100 text-slate-600 text-[10px] font-bold px-2 py-1 rounded uppercase tracking-wide">Lt {room.lantai}</span>
+                              {room.verified > 0 && (
+                                 <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${room.verified === room.count ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                                    {Math.round((room.verified/room.count)*100)}%
+                                 </span>
+                              )}
+                           </div>
+                           <h3 className="font-bold text-base text-gray-900 group-hover:text-blue-700 line-clamp-2 min-h-[3rem] relative z-10">{room.nama}</h3>
+                           <div className="mt-3 pt-3 border-t border-gray-100 flex justify-between items-center relative z-10">
+                              <div className="text-xs text-gray-500 font-medium">{room.count} Aset</div>
+                              <div className="text-[10px] text-gray-400 font-mono bg-gray-50 px-1.5 py-0.5 rounded">{room.kode}</div>
+                           </div>
+                           <div className="absolute bottom-0 left-0 h-1 bg-emerald-500 transition-all opacity-80" style={{width: `${(room.verified/room.count)*100}%`}}></div>
+                        </div>
+                     ))}
+                  </div>
+               </div>
+            )}
+
+            {activeTab === 'roomDetail' && selectedRoom && (
+               <div className="max-w-5xl mx-auto animate-fade-in">
+                  <div className="flex items-center justify-between mb-6">
+                     <button onClick={() => setActiveTab('rooms')} className="text-gray-500 hover:text-gray-900 flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-white hover:shadow-sm transition-all text-sm font-medium">
+                        <Icons.ArrowLeft /> Kembali
+                     </button>
+                     <div className="bg-emerald-50 text-emerald-700 px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 border border-emerald-100">
+                        <Icons.Check /> {selectedRoom.items.filter(i => i.isVerified).length} / {selectedRoom.items.length} Terverifikasi
+                     </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                     <div className="p-6 border-b border-gray-200 flex flex-col sm:flex-row sm:justify-between sm:items-center bg-gray-50/50 gap-4">
+                        <div>
+                           <h2 className="text-xl font-bold text-gray-900">{selectedRoom.nama}</h2>
+                           <div className="flex gap-3 mt-1 text-xs text-gray-500 font-mono uppercase">
+                              <span>Kode: {selectedRoom.kode}</span>
+                              <span>•</span>
+                              <span>Lantai: {selectedRoom.lantai}</span>
+                           </div>
+                        </div>
+                        <button onClick={() => window.print()} className="bg-slate-900 hover:bg-black text-white px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium shadow transition-transform active:scale-95">
+                           <Icons.Printer /> Cetak DBR
+                        </button>
+                     </div>
+
+                     <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-gray-200">
+                           <thead className="bg-gray-50">
+                              <tr>
+                                 <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider w-12 text-center">Sts</th>
+                                 <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">No. Inventaris</th>
+                                 <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Deskripsi Barang</th>
+                                 <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tahun</th>
+                                 <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Edit</th>
+                              </tr>
+                           </thead>
+                           <tbody className="bg-white divide-y divide-gray-200">
+                              {selectedRoom.items.map((item) => (
+                                 <tr key={item.id} id={`row-${item.id}`} className={`transition-colors duration-500 ${item.isVerified ? 'bg-emerald-50/50 animate-verified-row' : 'hover:bg-gray-50'}`}>
+                                    <td className="px-6 py-4 whitespace-nowrap text-center">
+                                       <div className={`mx-auto w-6 h-6 rounded-full flex items-center justify-center transition-all ${item.isVerified ? 'bg-emerald-100 text-emerald-600 scale-110' : 'border-2 border-dashed border-gray-300'}`}>
+                                          {item.isVerified && <Icons.Check />}
+                                       </div>
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap text-sm font-mono font-medium text-blue-600">{item.inventoryNumber}</td>
+                                    <td className="px-6 py-4">
+                                       <div className="text-sm font-medium text-gray-900">{item.namaBarang}</div>
+                                       <div className="text-xs text-gray-500 mt-0.5">{item.merkTipe}</div>
+                                       {item.keterangan && <div className="mt-1.5 inline-block px-2 py-0.5 bg-amber-50 text-amber-700 text-[10px] rounded border border-amber-100 font-medium">{item.keterangan}</div>}
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{item.tahunPerolehan}</td>
+                                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
+                                       <button onClick={() => setEditItem(item)} className="text-gray-400 hover:text-blue-600 p-1.5 hover:bg-blue-50 rounded-full transition-colors"><Icons.Edit /></button>
+                                    </td>
+                                 </tr>
+                              ))}
+                           </tbody>
+                        </table>
+                     </div>
+                  </div>
+               </div>
+            )}
+
+            {activeTab === 'analysis' && <AnalysisDashboard assets={assets} />}
+          </main>
+
+          <ScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={handleScan} />
+          <EditModal isOpen={!!editItem} item={editItem} onClose={() => setEditItem(null)} onSave={handleSaveEdit} />
+          
+          {/* PRINT VIEWS */}
+          {selectedRoom && activeTab === 'roomDetail' && (
+             <div className="hidden print:block">
+                <PrintDBR room={selectedRoom} assets={selectedRoom.items} />
+             </div>
+          )}
+          {activeTab === 'analysis' && <div className="hidden print:block"><AnalysisDashboard assets={assets} /></div>}
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
